@@ -118,7 +118,7 @@ def model_to_hb_iesve(model, use_multiplier=True, exclude_plenums=False, merge_m
         A Honeybee Model derived from the input Dragonfly Model and a dictionary
         of room identifiers mapped to the new IESVE compatible IDs.
     """
-    # gather model properties and make a copy of the model to avoid editing the input
+    # gather tolerance values and make a copy of the model to avoid editing the input
     iesve_tol = parse_distance_string('0.0001m', model.units)
     tol = iesve_tol * int(model.tolerance / iesve_tol)
     tol = iesve_tol if tol < iesve_tol else tol
@@ -131,7 +131,7 @@ def model_to_hb_iesve(model, use_multiplier=True, exclude_plenums=False, merge_m
         non_ortho_rooms, room_locs = [], []
         for s_i, story in enumerate(bldg.unique_stories):
             for r_i, room in enumerate(story.room_2ds):
-                if _has_non_orthogonal_segments(room, tol):
+                if _has_non_orthogonal_segments(room, iesve_tol):
                     non_ortho_rooms.append(room)
                     room_locs.append((s_i, r_i))
 
@@ -169,9 +169,21 @@ def model_to_hb_iesve(model, use_multiplier=True, exclude_plenums=False, merge_m
                             story.set_adjacent_air_boundary(
                                 guide_lines=air_segs, tolerance=tol)
 
-    # convert the model to meters and snap all Room2D vertices to the nearest 0.1mm
+    # snap vertices within tolerance together before performing a final snap to iesve grid
+    shared_points = []
     for room in model.room_2ds:
-        room.snap_to_grid(tol)
+        for seg in room.floor_segments_2d:
+            pt = seg.p
+            for o_pt in shared_points:
+                if pt.distance_to_point(o_pt) < tol:
+                    break
+            else:
+                shared_points.append(pt)
+    for room in model.room_2ds:
+        room.snap_to_points(shared_points, tol)
+    for story in model.stories:
+        for room in story.room_2ds:
+            room.snap_to_grid(tol)
 
     # translate the model to honeybee
     hb_model = model.to_honeybee(
